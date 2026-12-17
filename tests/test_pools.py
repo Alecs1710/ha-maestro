@@ -226,7 +226,7 @@ class Triggers(unittest.TestCase):
 
     def change(self, a, b):
         def state(x):
-            return types.SimpleNamespace(state=x, context=None, attributes={})
+            return None if x is None else types.SimpleNamespace(state=x, context=None, attributes={})
 
         self.watch.change("switch.a", state(a), state(b))
 
@@ -251,10 +251,55 @@ class Triggers(unittest.TestCase):
         self.assertEqual(self.events[0]["member"], "new")
 
     def test_return(self):
-        for enabled, after in [(False, "on"), (True, "off"), (True, "on")]:
-            self.options["on_return"] = enabled
-            self.change("off", "unavailable")
-            self.change("unavailable", "unknown")
-            self.change("unknown", after)
-        self.assertEqual(len(self.events), 2)
+        def members(events):
+            return len(events) // 2  # switch.a belongs to two members
+
+        # Without on_return: coming back different is a change, the same is not.
+        self.change("off", "unavailable")
+        self.change("unavailable", "on")
+        self.assertEqual(members(self.events), 1)
         self.assertEqual(self.events[0]["from_state"].state, "off")
+        self.change("on", "unknown")
+        self.change("unknown", "on")
+        self.assertEqual(members(self.events), 1)
+        # Going away starts nothing by itself.
+        self.change("on", "unavailable")
+        self.assertEqual(members(self.events), 1)
+        self.change("unavailable", "on")
+        # With on_return: coming back counts even the same, and with nothing known from before.
+        self.options["on_return"] = True
+        self.change("on", "unavailable")
+        self.change("unavailable", "on")
+        self.assertEqual(members(self.events), 2)
+        self.watch.last.clear()
+        self.change(None, "on")
+        self.assertEqual(members(self.events), 3)
+        self.assertIsNone(self.events[-1]["from_state"])
+
+    def test_return_filters(self):
+        self.options.update({"from": "off", "to": "on"})
+        self.change("on", "unavailable")
+        self.change("unavailable", "off")  # back different, but not to "on"
+        self.change("off", "unavailable")
+        self.change("unavailable", "on")  # off -> on while away: matches
+        self.assertEqual(len(self.events), 2)
+        self.options.update({"to": "unavailable"})
+        del self.options["from"]
+        self.change("on", "unavailable")  # asked for explicitly
+        self.assertEqual(len(self.events), 4)
+
+    def test_a_wait_interrupted_by_a_dropout_starts_again(self):
+        self.options.update({"for": timedelta(seconds=3), "from": "off", "to": "on"})
+        self.change("off", "on")
+        self.assertEqual(len(self.timers), 1)
+        self.change("on", "unavailable")
+        self.assertFalse(self.timers)
+        self.change("unavailable", "on")  # back the same: the wait starts again
+        self.assertEqual(len(self.timers), 1)
+        self.timers.pop()()
+        self.assertEqual(self.events[0]["from_state"].state, "off")
+
+    def test_change(self):
+        state = lambda x: types.SimpleNamespace(state=x, context=None, attributes={})
+        self.watch.change("switch.a", state("off"), state("off"))
+        self.assertFalse(self.events)
