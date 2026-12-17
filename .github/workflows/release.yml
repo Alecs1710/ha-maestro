@@ -1,0 +1,51 @@
+name: Release
+
+# Publishes a release automatically when custom_components/maestro/manifest.json on main has a version
+# that has no release yet. HACS then offers it as an update. Nothing to do by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version from the manifest
+        id: version
+        run: |
+          version=$(python3 -c "import json; print(json.load(open('custom_components/maestro/manifest.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null || git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "Release $version already exists; nothing to do."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test
+        if: steps.version.outputs.new == 'true'
+        run: |
+          pip install pyyaml uv
+          python3 -m unittest discover -s tests
+          node --check custom_components/maestro/frontend/maestro-panel.js
+          node --test tests/panel/panel.test.mjs
+          PYTHONPATH=. uv run --no-project --python 3.14 --with homeassistant==2026.12.2 --with home-assistant-frontend==20261125.5 python tests/core_smoke.py
+      - name: Publish the release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Release notes: this version's section of CHANGELOG.md.
+          awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md

@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "files": {
+    "js/dialogs.js": "41bf293f8e9de0e6dc3cede75c0ff8b6663ea9512d5f1f238bc9f53d44e79208",
+    "js/dom.js": "9f28ee602a4c64677e0e8e450c685c44cb207e75e7348b6a54252743244987a1",
+    "js/files.js": "223164ad43b3bfe35ae3a02495601368b927236a7b7c4061d7a94148894a2e67",
+    "js/guard.js": "31eab18a3618305323eac3dda11475806f0630bf49690172c747b7bc734bd45e",
+    "js/index.js": "c8abdbac38fea683abf931482fed1b11b769d806d0e232183687456479812a6c",
+    "js/router.js": "d92019467f76b80965ca4a5fef5a50b23fd3ee75ce9761dc303d4ed3cc3729ba",
+    "js/style.js": "9e7788e833efff7e679817fef64b2bbe76bd82264331611adc522bc8dfc324e8",
+    "py/rigo.py": "cabbfb4e881475d440a0876ed8e829a0f39687428a64ddc991c6bd6bc53e24f3"
+  }
+}

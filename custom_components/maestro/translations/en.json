@@ -1,0 +1,61 @@
+{
+  "title": "Maestro",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Maestro",
+        "description": "Add native pools and linked settings. After Companion is removed, Maestro imports its files, archives deployed apps and stops its dedicated NetDaemon V6 add-on."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Maestro is already configured."
+    }
+  },
+  "issues": {
+    "companion": {
+      "title": "Maestro is waiting for Companion to be removed",
+      "description": "Remove Companion and restart Home Assistant. Maestro will then import your pools and settings and disable the deployed Companion apps."
+    }
+  },
+  "triggers": {
+    "pool": {
+      "name": "Pool member changes",
+      "description": "Watch pool members or a named slot.",
+      "fields": {
+        "pool": {
+          "name": "Pool ID"
+        },
+        "slot": {
+          "name": "Slot name"
+        },
+        "attribute": {
+          "name": "Attribute"
+        },
+        "from": {
+          "name": "From"
+        },
+        "to": {
+          "name": "To"
+        },
+        "for": {
+          "name": "For"
+        },
+        "on_return": {
+          "name": "Include changed states after unavailability"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_value": {
+      "name": "Set linked text",
+      "description": "Update a text sensor created by a pool blueprint.",
+      "fields": {
+        "value": {
+          "name": "Text",
+          "description": "New text, up to 255 characters."
+        }
+      }
+    }
+  }
+}

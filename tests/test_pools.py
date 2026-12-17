@@ -1,0 +1,260 @@
+import json
+from datetime import timedelta
+from pathlib import Path
+import sys
+import tempfile
+import types
+import unittest
+
+package = types.ModuleType("pool_test")
+package.__path__ = [str(Path(__file__).parents[1] / "custom_components/maestro")]
+sys.modules["pool_test"] = package
+from pool_test.store import Store
+from pool_test.pools import Snapshot
+from pool_test.model import normalize_pool, normalize_shape, validate_shape
+from pool_test.migration import import_files, clash
+from pool_test.watch import Watch
+
+POOL = {
+    "id": "living_lights",
+    "name": "Living lights",
+    "include": [{"target": {"area_id": ["living_room"]}, "only": ["light"]}],
+    "exclude": [],
+}
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.store = Store(self.root / "companion")
+        self.store.ensure_folders()
+
+    def test_import(self):
+        self.store.save("pool", POOL)
+        self.store.save("shape", dict(name="Outlet", slots=[dict(name="mode", make="switch")]))
+        base = self.store.base
+        for rel in [
+            "netdaemon/automations/Code.cs",
+            "netdaemon/runtime/part/app.cs",
+            "automations/example.yaml",
+            "netdaemon/unrelated.txt",
+        ]:
+            f = base / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("example")
+        model = {"pools": [{"id": "desk", "slots": {"mode": "switch.renamed"}}]}
+        (base / "netdaemon/model.json").write_text(json.dumps(model))
+        result = import_files(self.root)
+        self.assertEqual(result["ids"]["linked:desk:mode"], "switch.renamed")
+        self.assertEqual(result["moved"], ["automations", "runtime", "model.json"])
+        dest = self.root / "maestro"
+        for rel in ["pools/living_lights.yaml", "shapes/outlet.yaml"]:
+            self.assertEqual((base / rel).read_bytes(), (dest / rel).read_bytes())
+        self.assertTrue((base / "automations/example.yaml").exists())
+        self.assertTrue((base / "netdaemon/unrelated.txt").exists())
+        self.assertEqual((dest / "companion_backup/example.yaml").read_text(), "example")
+        for rel in ["runtime/part/app.cs", "automations/Code.cs", "model.json"]:
+            self.assertFalse((base / "netdaemon" / rel).exists())
+            self.assertTrue((dest / "companion_backup/netdaemon" / rel).exists())
+        self.assertEqual(result, import_files(self.root))
+        (self.root / ".storage/maestro.importing").rename(self.root / ".storage/maestro.imported")
+        self.assertIsNone(import_files(self.root))
+
+    def test_clash(self):
+        self.assertTrue(clash(types.SimpleNamespace(data={"companion": {}})))
+
+    def test_backup_collision(self):
+        for rel in ["companion/netdaemon/runtime", "maestro/companion_backup/netdaemon/runtime"]:
+            (self.root / rel).mkdir(parents=True)
+        with self.assertRaises(FileExistsError):
+            import_files(self.root)
+        self.assertTrue((self.root / "companion/netdaemon/runtime").exists())
+
+    def test_linked(self):
+        shape = dict(
+            name="Outlet",
+            slots=[
+                dict(name="mode", make="select", options=["Auto", "Manual"], default="Auto"),
+                dict(name="power", domain=["sensor"]),
+            ],
+        )
+        self.assertFalse(self.store.save("shape", shape)[0])
+        self.assertFalse(
+            self.store.save("pool", dict(name="Desk", shape="outlet", slots={"power": "sensor.watts"}))[0]
+        )
+        self.assertEqual(self.store.filled_pools()[0]["slots"]["mode"], "select.desk_mode")
+        self.store.linked_ids[("desk", "mode")] = "select.custom"
+        self.assertEqual(self.store.filled_pools()[0]["slots"]["mode"], "select.custom")
+        self.assertTrue(
+            validate_shape(
+                normalize_shape(dict(name="Bad", slots=[dict(name="limit", make="number", min=90, max=2)]))
+            )
+        )
+
+    def test_member_of_adds_and_removes_the_pool_in_other_pools(self):
+        self.store.save("pool", POOL)
+        self.store.save(
+            "pool", {"id": "house", "name": "House", "include": [{"target": {"floor_id": ["ground"]}}]}
+        )
+        self.store.save(
+            "pool", {"id": "plugs", "name": "Plugs", "include": [{"target": {"label_id": ["plug"]}}]}
+        )
+        self.assertEqual(
+            [],
+            self.store.save("pool", {**POOL, "member_of": ["house", "plugs"]}, original_id="living_lights")[
+                0
+            ],
+        )
+        self.assertIn("living_lights", self.store.get("pool", "house")["include"][0]["target"]["pool_id"])
+        self.assertEqual(
+            ["house", "plugs"],
+            next(p for p in self.store.list_pools() if p["id"] == "living_lights")["member_of"],
+        )
+        self.store.save("pool", {**POOL, "member_of": ["plugs"]}, original_id="living_lights")
+        self.assertNotIn("pool_id", self.store.get("pool", "house")["include"][0]["target"])
+
+    def test_a_pool_cannot_end_up_inside_itself(self):
+        self.store.save("pool", POOL)
+        self.store.save(
+            "pool", {"id": "house", "name": "House", "include": [{"target": {"pool_id": ["living_lights"]}}]}
+        )
+        problems = self.store.save(
+            "pool", {**POOL, "include": [{"target": {"pool_id": ["house"]}}]}, original_id="living_lights"
+        )[0]
+        self.assertIn("inside itself", problems[0])
+        problems = self.store.save(
+            "pool",
+            {
+                "id": "house",
+                "name": "House",
+                "include": [{"target": {"area_id": ["x"]}}],
+                "member_of": ["house"],
+            },
+            original_id="house",
+        )[0]
+        self.assertIn("member of itself", problems[0])
+
+    def test_older_pools_are_read_as_one_row(self):
+        self.store.pools.mkdir(parents=True, exist_ok=True)
+        (self.store.pools / "old.yaml").write_text(
+            "id: old\nname: Old\ntarget: {area_id: [salon]}\ndomains: [light]\n"
+        )
+        self.assertEqual(
+            [{"target": {"area_id": ["salon"]}, "only": ["light"]}], self.store.get("pool", "old")["include"]
+        )
+
+    def test_deleted_registry(self):
+        from pool_test.migration import recover_deleted
+
+        obj = types.SimpleNamespace
+        uid = "linked:desk:mode"
+        entry = obj(
+            id="old", entity_id="select.renamed", platform="companion", domain="select", unique_id=uid
+        )
+        restored = obj(last_states_by_entity_registry_id={"old": obj(state=obj(state="Manual"))})
+        linked = obj(previous={}, initial={})
+        recover_deleted(obj(deleted_entities={"x": entry}), restored, {uid: "select"}, linked)
+        self.assertEqual(linked.previous[uid], "select.renamed")
+        self.assertEqual(linked.initial[uid], "Manual")
+
+
+def pool(key, **target):
+    return normalize_pool(dict(id=key, name=key, include=[dict(target=target)]))
+
+
+class Resolution(unittest.TestCase):
+    def setUp(self):
+        self.a = pool("a", entity_id=["light.a", "light.b", "switch.a"])
+        self.a["slots"] = {"mode": "select.mode"}
+        self.b = pool("b", pool_id=["a"])
+        self.groups = {("a", "light"): "light.renamed", ("a", "switch"): "switch.pool_a"}
+
+    def test_nested_and_summary(self):
+        snap = Snapshot([self.a, self.b], [])
+        self.assertEqual(snap.group("b", "light", self.groups), ["light.renamed"])
+        self.assertEqual(
+            snap.summary("b"),
+            dict(
+                name="b",
+                members=["a"],
+                slots={},
+                member_slots={"a": self.a["slots"]},
+                entities=["light.a", "light.b", "select.mode", "switch.a"],
+            ),
+        )
+        self.assertEqual(snap.watches("b", "mode"), {"select.mode": [("a", self.a["slots"])]})
+
+    def test_exclusion(self):
+        self.b["exclude"] = [{"target": {"entity_id": ["light.a"]}}]
+        snap = Snapshot([self.a, self.b], [])
+        self.assertEqual(snap.group("b", "light", self.groups), ["light.b"])
+        self.assertEqual(snap.group("b", "switch", self.groups), ["switch.pool_a"])
+        self.assertNotIn("light.a", snap.watches("b", None))
+
+    def test_only_and_hidden(self):
+        self.a = pool("a", floor_id=["ground"], label_id=["work"])
+        self.b["include"][0]["only"] = ["light"]
+        index = [
+            ("light.a", None, None, "ground", set(), False),
+            ("light.hidden", None, None, "ground", set(), True),
+            ("light.b", None, None, None, {"work"}, False),
+            ("switch.a", None, None, "ground", set(), False),
+        ]
+        self.assertEqual(Snapshot([self.a, self.b], index).ids["b"], {"light.a", "light.b"})
+
+    def test_cycle(self):
+        self.a["slots"] = {"ref": "pool:b"}
+        snap = Snapshot([self.a, self.b], [])
+        self.assertEqual(snap.group("b", "light", self.groups), ["light.a", "light.b"])
+
+
+class Triggers(unittest.TestCase):
+    def setUp(self):
+        self.events = []
+        self.timers = []
+        self.options = {"pool": "all"}
+
+        def later(delay, func):
+            self.assertEqual(delay, 3)
+            self.timers.append(func)
+            return lambda: self.timers.remove(func)
+
+        self.watch = Watch(self.options, later, lambda data, ctx: self.events.append(data))
+        self.watch.update({"switch.a": [("a", {"mode": "select.a"}), ("b", {})]})
+
+    def change(self, a, b):
+        def state(x):
+            return types.SimpleNamespace(state=x, context=None, attributes={})
+
+        self.watch.change("switch.a", state(a), state(b))
+
+    def test_shared(self):
+        self.change("off", "on")
+        self.assertEqual([x["member"] for x in self.events], ["a", "b"])
+        self.assertEqual(self.events[0]["slots"]["mode"], "select.a")
+
+    def test_for_and_membership(self):
+        self.options.update({"for": timedelta(seconds=3), "to": "on"})
+        self.change("off", "on")
+        self.change("on", "off")
+        self.assertFalse(self.timers)
+        self.change("off", "on")
+        self.watch.update({})
+        self.assertFalse(self.timers)
+        self.change("off", "on")
+        self.assertFalse(self.events)
+        self.watch.update({"switch.a": [("new", {})]})
+        self.change("off", "on")
+        self.timers.pop()()
+        self.assertEqual(self.events[0]["member"], "new")
+
+    def test_return(self):
+        for enabled, after in [(False, "on"), (True, "off"), (True, "on")]:
+            self.options["on_return"] = enabled
+            self.change("off", "unavailable")
+            self.change("unavailable", "unknown")
+            self.change("unknown", after)
+        self.assertEqual(len(self.events), 2)
+        self.assertEqual(self.events[0]["from_state"].state, "off")

@@ -1,0 +1,10 @@
+set_value:
+  target:
+    entity:
+      integration: maestro
+      domain: sensor
+  fields:
+    value:
+      required: true
+      selector:
+        text: {}

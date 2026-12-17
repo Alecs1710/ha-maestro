@@ -1,0 +1,17 @@
+pool:
+  fields:
+    pool:
+      required: true
+      selector: {text: {}}
+    slot:
+      selector: {text: {}}
+    attribute:
+      selector: {text: {}}
+    from:
+      selector: {text: {}}
+    to:
+      selector: {text: {}}
+    for:
+      selector: {duration: {}}
+    on_return:
+      selector: {boolean: {}}

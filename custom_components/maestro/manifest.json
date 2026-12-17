@@ -1,0 +1,22 @@
+{
+  "domain": "maestro",
+  "name": "Maestro",
+  "codeowners": [
+    "@Alecs1710"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "group",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/Alecs1710/ha-maestro",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Alecs1710/ha-maestro/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}
