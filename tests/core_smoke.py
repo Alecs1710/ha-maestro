@@ -33,6 +33,17 @@ async def check(root):
     config = await PoolTrigger.async_validate_complete_config(
         hass, {"platform": "maestro.pool", "options": {"pool": "desk", "slot": "power", "to": "on"}}
     )
+    import probatio as vol
+
+    for extra in ({"above": 0, "from": "off"}, {"below": 1, "to": "on"}, {"above": 5, "below": 4}):
+        try:
+            await PoolTrigger.async_validate_complete_config(
+                hass, {"platform": "maestro.pool", "options": {"pool": "desk", **extra}}
+            )
+        except vol.Invalid:
+            pass
+        else:
+            raise AssertionError(extra)
     trigger = PoolTrigger(hass, TriggerConfig(key="maestro.pool", options=config["options"]))
 
     def snapshot(key):
@@ -56,6 +67,25 @@ async def check(root):
     detach()
     assert [r["entity_id"] for r in results] == ["switch.a", "switch.b"], results
     assert results[1]["slots"] == {"power": "switch.b"}
+    numeric = await PoolTrigger.async_validate_complete_config(
+        hass, {"platform": "maestro.pool", "options": {"pool": "desk", "above": 5, "below": 10}}
+    )
+    hub.snapshot = Snapshot(
+        [
+            dict(id="desk", name="Desk", include=[{"target": {"pool_id": ["desk_audio"]}}]),
+            dict(id="desk_audio", name="Audio", owner="desk", slots={"load": "sensor.load"}),
+        ],
+        [],
+    )
+    trigger = PoolTrigger(hass, TriggerConfig(key="maestro.pool", options=numeric["options"]))
+    results.clear()
+    detach = await trigger.async_attach_action(action, lambda data, desc: data)
+    for value in ("4", "5", "6", "7", "10", "9"):
+        hass.states.async_set("sensor.load", value)
+    await hass.async_block_till_done()
+    detach()
+    assert [r["member"] for r in results] == ["desk_audio", "desk_audio"], results
+    assert [r["to_state"].state for r in results] == ["6", "9"]
     print(f"Home Assistant expanded {len(DOMAINS)} group domains and fired both subscriptions.")
 
 

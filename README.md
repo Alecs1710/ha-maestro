@@ -8,6 +8,10 @@ Requires Home Assistant 2026.12 or newer. In HACS add **Alecs1710/ha-maestro** a
 
 ## Pools
 
+Use **Add pool** to create a pool. You can save it empty and add children from **Sub-pools**. A linked pool has its own file and changes everywhere you use it. An inline pool lives in the parent's YAML under `inline`, a list of pool definitions. Each level can have more children. Maestro suggests IDs like `studio_desk_audio` for new inline pools. Use that full ID in triggers. Each inline device points to its parent.
+
+**Make inline** is available for a linked pool used by just one parent. **Move to top level** gives it a separate file again. Both actions preserve the existing ID, group entities and row filters. Imported pools remain linked. To remove an inline pool, move it to the top level, unlink it and save the parent before deleting it.
+
 Add include and exclude rows. Each row accepts entities, devices, areas, floors, labels and other pools. **Only these domains** filters that row. Exclusions win. Broad targets omit hidden, diagnostic and configuration entities. Pick them explicitly to include them. Registry changes and panel saves update membership. Reload Maestro after editing YAML directly.
 
 A pool named Desk with ID `desk` creates a **Pool · Desk** device. Use `light.pool_desk` for lights and `switch.pool_desk` for switches. A nested group references its child group when the full domain survives. A partial selection expands to individual entities so excluded devices stay untouched.
@@ -53,7 +57,9 @@ actions:
       entity_id: "{{ trigger.slots.lamp }}"
 ```
 
-Only `pool` is required. Omit `slot` to watch every resolved entity. A pool-valued slot watches its resolved entities. Use `attribute` to track one attribute, `from` and `to` to filter and `for` to require an uninterrupted duration. Unknown and unavailable states cancel timers. With `on_return` enabled, a return fires when the tracked value differs from the last known one and passes the filters. An initial state alone never fires.
+Only `pool` is required. Omit `slot` to watch every resolved entity. A pool-valued slot watches its resolved entities. Use `attribute` to track one attribute, `from` and `to` to filter and `for` to require an uninterrupted duration. Unknown and unavailable states cancel timers. A changed state on return counts as a change. With `on_return` enabled, even an unchanged return or a first known state can fire if it passes the filters.
+
+For numeric values, use `above`, `below` or both in place of `from` and `to`. For example, `options: {pool: workstations, slot: power, above: 10, below: 50, for: "00:02:00"}` fires per member after two minutes strictly between 10 and 50. Additional readings in range leave the timer running. Equal bounds and non-numeric readings are outside. An unknown first reading can cross into range. A dropout cancels the timer and returning in range restarts the full wait. After a completed crossing, returning still in range fires again only with `on_return`.
 
 Each matching member gets a run, including when two members share one entity. The trigger provides `pool`, `member`, `slots`, `entity_id`, `from_state`, `to_state` and the automation trigger `id`. Direct entities use their own pool. Use parallel mode for simultaneous changes.
 

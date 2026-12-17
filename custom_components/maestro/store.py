@@ -35,14 +35,24 @@ class Store:
         return data
 
     def pool_ids(self) -> set[str]:
-        return {p.stem for p in self.pools.glob("*.yaml")}
+        return {p["id"] for p in self.list_pools(False)}
 
     def list_pools(self, with_parents: bool = True) -> list[dict]:
         out = []
-        for path in sorted(self.pools.glob("*.yaml")):
+        paths = sorted(self.pools.glob("*.yaml"))
+        roots = {path.stem for path in paths}
+        known = set()
+        for path in paths:
             try:
-                out.append(model.normalize_pool(self._read(path)))
-            except (OSError, ValueError, yaml.YAMLError) as e:
+                tree = list(model.flatten(self._read(path)))
+                keys = [node["id"] for node in tree]
+                if len(set(keys)) != len(keys) or any(not model.ID.fullmatch(k) for k in keys):
+                    raise ValueError("Invalid or duplicate inline pool ID")
+                if any(k in roots or k in known for k in keys[1:]):
+                    raise ValueError("Inline ID already in use")
+                known.update(keys)
+                out.extend(tree)
+            except (OSError, TypeError, ValueError, yaml.YAMLError) as e:
                 out.append({"id": path.stem, "name": path.stem, "broken": f"Cannot read {path.name}: {e}"})
         if with_parents:
             for p in out:
@@ -109,7 +119,7 @@ class Store:
                 d = model.normalize_shape(self._read(path))
                 d["problems"] = model.validate_shape(d, self.shape_ids())
                 out.append(d)
-            except (OSError, ValueError, yaml.YAMLError) as e:
+            except (OSError, TypeError, ValueError, yaml.YAMLError) as e:
                 out.append(
                     {
                         "id": path.stem,
@@ -130,11 +140,17 @@ class Store:
         return {p["id"]: p.get("shape") for p in self.list_pools(with_parents=False) if not p.get("broken")}
 
     def get(self, kind: str, item_id: str) -> dict:
+        if kind == "pool":
+            for pool in self.list_pools(False):
+                if pool["id"] == item_id:
+                    return pool
         return self._normalize(kind, self._read(self._path(self._folder(kind), item_id)))
 
     def exists(self, kind: str, item_id: str) -> bool:
         folder = self._folder(kind)
         try:
+            if kind == "pool":
+                return item_id in self.pool_ids()
             return self._path(folder, item_id).exists()
         except ValueError:
             return False
@@ -144,62 +160,126 @@ class Store:
 
         A pool may carry "member_of" (pool ids): it is then added to exactly those pools. Renaming an id
         updates every pool that uses it."""
-        member_of = None
-        if kind == "pool" and isinstance(defn, dict) and "member_of" in defn:
-            defn = dict(defn)
-            member_of = [str(x) for x in defn.pop("member_of") or []]
         if kind == "shape":
             d = model.normalize_shape(defn)
             problems = model.validate_shape(d, self.shape_ids() | {d["id"]})
-            folder = self.shapes
-        else:
-            d = model.normalize_pool(defn)
-            problems = model.validate_pool(
-                d,
-                self.pool_ids() | {d["id"]},
-                self._shapes_map(),
-                self._pool_shapes() | {d["id"]: d.get("shape")},
-            )
-            folder = self.pools
-        if not problems and (original_id != d["id"]) and self.exists(kind, d["id"]):
-            problems = [f"Something with the id '{d['id']}' already exists. Choose another name or id."]
-        if not problems and kind == "pool":
-            problems = self._pool_cycle_problems(d, original_id, member_of)
-        if problems:
+            if original_id != d["id"] and self.exists(kind, d["id"]):
+                problems.append("That blueprint ID already exists.")
+            if not problems:
+                self.shapes.mkdir(parents=True, exist_ok=True)
+                self._path(self.shapes, d["id"]).write_text(self.dump(d), encoding="utf-8")
+                if original_id and original_id != d["id"]:
+                    self._path(self.shapes, original_id).unlink(missing_ok=True)
             return problems, d
-        folder.mkdir(parents=True, exist_ok=True)
-        target = self._path(folder, d["id"])
-        target.write_text(self.dump(d), encoding="utf-8")
-        if original_id and original_id != d["id"]:
-            self._path(folder, original_id).unlink(missing_ok=True)
-            if kind == "pool":
-                self._rename_everywhere(original_id, d["id"])
-        if member_of is not None:
-            self._set_parents(d["id"], member_of)
+
+        pools = {p["id"]: p for p in self.list_pools(False)}
+        tree = list(model.flatten(defn))
+        d = tree[0]
+        key = d["id"]
+        old = pools.get(original_id)
+        if original_id and not old:
+            return ["Pool no longer exists."], d
+        owner = (old or defn).get("owner")
+        if owner:
+            if owner not in pools or pools[owner].get("broken"):
+                return ["Parent no longer exists."], d
+            d["owner"] = owner
+        if (
+            old
+            and original_id != key
+            and (owner or any(p.get("owner") == original_id for p in pools.values()))
+        ):
+            return ["Keep the ID of an inline pool or its parent."], d
+        if old:
+            del pools[original_id]
+        for node in tree:
+            if node["id"] in pools:
+                return ["That pool ID already exists."], d
+            pools[node["id"]] = node
+        if owner and not old:
+            pools[owner]["include"].append({"target": {"pool_id": [key]}})
+        changed = {key}
+        if owner:
+            changed.add(owner)
+        if old and original_id != key:
+            for pid, pool in pools.items():
+                if not pool.get("broken") and original_id in model.pool_references(pool):
+                    pools[pid] = model.rename_pool_references(pool, {original_id: key})
+                    changed.add(pid)
+        if "member_of" in defn and not owner:
+            parents = defn["member_of"] or []
+            if key in parents:
+                return ["A pool cannot be a member of itself."], d
+            if set(parents) - pools.keys():
+                return ["Unknown parent pool."], d
+            changed.update(self._set_parents(pools, key, parents))
+        shapes = self._shapes_map()
+        types = {k: v.get("shape") for k, v in pools.items()}
+        for pid in {node["id"] for node in tree} | ({owner} if owner and not old else set()):
+            problems = model.validate_pool(pools[pid], set(pools), shapes, types)
+            if problems:
+                return problems, d
+        for pid, pool in pools.items():
+            if pool.get("broken"):
+                continue
+            for ref in model.pool_references(pool):
+                if pools.get(ref, {}).get("owner") not in (None, pid):
+                    return ["Move the inline pool to top level before sharing it."], d
+            if pool.get("owner") == key and pid not in self._members(d):
+                return ["Move the inline pool to top level before removing it."], d
+        for node in tree:
+            problems = self._pool_cycle_problems(node, pools)
+            if problems:
+                return problems, d
+        self.pools.mkdir(parents=True, exist_ok=True)
+        for pid in changed:
+            self._write_tree(pools, pid)
+        if old and original_id != key:
+            self._path(self.pools, original_id).unlink(missing_ok=True)
         return [], d
 
-    def _pool_cycle_problems(
-        self, d: dict, original_id: str | None, member_of: list[str] | None
-    ) -> list[str]:
-        """A pool may not end up inside itself, directly or through other pools."""
-        pools = {p["id"]: p for p in self.list_pools(with_parents=False) if not p.get("broken")}
-        graph = {
-            pid: set(model.pool_references(p))
-            for pid, p in pools.items()
-            if pid not in (original_id, d["id"])
-        }
-        graph = {pid: {d["id"] if r == original_id else r for r in refs} for pid, refs in graph.items()}
-        graph[d["id"]] = set(model.pool_references(d))
-        if member_of is not None:
-            for pid, refs in graph.items():
-                if pid != d["id"] and pid not in member_of:
-                    refs.discard(d["id"])
-            for parent in member_of:
-                if parent not in graph:
-                    return [f"There is no pool '{parent}' to be a member of."]
-                if parent == d["id"]:
-                    return ["A pool cannot be a member of itself."]
-                graph[parent].add(d["id"])
+    def _members(self, pool):
+        return self._included_pools(pool) + model.pool_slot_target(pool).get("pool_id", [])
+
+    def _write_tree(self, pools, key):
+        while pools[key].get("owner"):
+            key = pools[key]["owner"]
+
+        def pack(pid):
+            data = dict(pools[pid])
+            data.pop("owner", None)
+            children = [pack(k) for k, p in pools.items() if p.get("owner") == pid]
+            if children:
+                data["inline"] = children
+            return data
+
+        path = self._path(self.pools, key)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(self.dump(pack(key)), encoding="utf-8")
+        temp.replace(path)
+
+    def convert(self, key, parent, inline):
+        pools = {p["id"]: p for p in self.list_pools(False)}
+        child = pools.get(key)
+        if not child or child.get("broken") or key not in self._members(pools.get(parent, {})):
+            return ["Choose a direct sub-pool."]
+        if inline:
+            users = [k for k, p in pools.items() if not p.get("broken") and key in model.pool_references(p)]
+            if child.get("owner") or users != [parent] or self._pool_cycle_problems(child, pools):
+                return ["Only a linked pool used by one parent can become inline."]
+            child["owner"] = parent
+            self._write_tree(pools, parent)
+            self._path(self.pools, key).unlink()
+        else:
+            if child.get("owner") != parent:
+                return ["Choose an inline child of this pool."]
+            del child["owner"]
+            self._write_tree(pools, key)
+            self._write_tree(pools, parent)
+        return []
+
+    def _pool_cycle_problems(self, d, pools):
+        graph = {k: set(model.pool_references(p)) for k, p in pools.items() if not p.get("broken")}
         path: list[str] = []
 
         def walk(node: str, seen: set[str]) -> bool:
@@ -220,8 +300,8 @@ class Store:
             return ["This would put the pool inside itself: " + " → ".join(names) + "."]
         return []
 
-    def _set_parents(self, pool_id: str, parents: list[str]) -> None:
-        for p in self.list_pools(with_parents=False):
+    def _set_parents(self, pools, pool_id, parents):
+        for p in pools.values():
             if p.get("broken") or p["id"] == pool_id:
                 continue
             has = pool_id in self._included_pools(p)
@@ -243,19 +323,13 @@ class Store:
                             del r["target"]["pool_id"]
                 rows = [r for r in rows if r["target"]]
             p["include"] = rows
-            self._path(self.pools, p["id"]).write_text(self.dump(model.normalize_pool(p)), encoding="utf-8")
-
-    def _rename_everywhere(self, old: str, new: str) -> None:
-        renamed = {old: new}
-        for p in self.list_pools(with_parents=False):
-            if not p.get("broken") and old in model.pool_references(p):
-                self._path(self.pools, p["id"]).write_text(
-                    self.dump(model.rename_pool_references(p, renamed)), encoding="utf-8"
-                )
+            yield p["id"]
 
     def delete(self, kind: str, item_id: str) -> list[str]:
         """Delete; refuses a pool that automations or other pools still use."""
         if kind == "pool":
+            if any(p.get("owner") == item_id for p in self.list_pools(False)):
+                return ["Move inline children to top level before deleting this pool."]
             users = self.pool_users(item_id)
             if users:
                 return [f"'{item_id}' is used by: {', '.join(users)}. Remove it there first."]

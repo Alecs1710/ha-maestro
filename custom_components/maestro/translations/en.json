@@ -37,11 +37,19 @@
         "to": {
           "name": "To"
         },
+        "above": {
+          "name": "Above",
+          "description": "Enter the range strictly above this number. Leave From and To empty."
+        },
+        "below": {
+          "name": "Below",
+          "description": "Enter the range strictly below this number. Leave From and To empty."
+        },
         "for": {
           "name": "For"
         },
         "on_return": {
-          "name": "Include changed states after unavailability"
+          "name": "Fire on return even if unchanged"
         }
       }
     }

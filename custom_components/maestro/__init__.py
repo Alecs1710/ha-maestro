@@ -71,7 +71,7 @@ async def async_unload_entry(hass, entry):
 @ws.websocket_command(
     {
         vol.Required("type"): "maestro/pools",
-        vol.Required("action"): vol.In(["list", "save", "delete", "preview"]),
+        vol.Required("action"): vol.In(["list", "save", "delete", "preview", "inline", "promote"]),
         vol.Optional("kind", default="pool"): vol.In(["pool", "shape"]),
         vol.Optional("item"): dict,
         vol.Optional("original"): str,
@@ -94,6 +94,13 @@ async def command(hass, connection, msg):
             result = await run(
                 lambda: dict(pools=store.add_linked(store.list_pools()), shapes=store.list_shapes())
             )
+            result["groups"] = {
+                k: {kind: entity.entity_id for (pid, kind), (entity, _) in hub.active.items() if pid == k}
+                for k in hub.snapshot.pools
+            }
+            result["members"] = {k: sorted(ids) for k, ids in hub.snapshot.ids.items()}
+        elif action in ("inline", "promote"):
+            result = {"problems": await run(store.convert, original, item.get("parent"), action == "inline")}
         elif action == "preview":
             pool = model.normalize_pool(item)
             shapes = await run(store._shapes_map)
@@ -108,6 +115,6 @@ async def command(hass, connection, msg):
             result = {"problems": problems}
         else:
             result = {"problems": await run(store.delete, kind, original)}
-    if action in ("save", "delete") and not result["problems"]:
+    if action in ("save", "delete", "inline", "promote") and not result["problems"]:
         await hub.sync(renamed)
     connection.send_result(msg["id"], result)

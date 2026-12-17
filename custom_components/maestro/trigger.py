@@ -1,5 +1,7 @@
 """Native Maestro pool trigger."""
 
+import math
+
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -10,11 +12,20 @@ import probatio as vol
 from .const import DOMAIN, SIGNAL
 from .watch import Watch
 
+
+def threshold(value):
+    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+        raise vol.Invalid("Use a finite number for the threshold")
+    return value
+
+
 OPTIONS = vol.Schema(
     {
         vol.Required("pool"): cv.string,
         vol.Optional("slot"): cv.string,
         vol.Optional("attribute"): cv.string,
+        vol.Optional("above"): threshold,
+        vol.Optional("below"): threshold,
         vol.Optional("from"): cv.string,
         vol.Optional("to"): cv.string,
         vol.Optional("for"): cv.positive_time_period,
@@ -28,7 +39,7 @@ class PoolTrigger(Trigger):
     async def async_validate_complete_config(cls, hass, config):
         config = dict(config)
         options = dict(config.get("options") or {})
-        for key in ("pool", "slot", "attribute", "from", "to", "for", "on_return"):
+        for key in ("pool", "slot", "attribute", "from", "to", "above", "below", "for", "on_return"):
             if key in config:
                 options[key] = config.pop(key)
         config["options"] = options
@@ -36,7 +47,12 @@ class PoolTrigger(Trigger):
 
     @classmethod
     async def async_validate_config(cls, hass, config):
-        return {"options": OPTIONS(config.get("options", {}))}
+        options = OPTIONS(config.get("options", {}))
+        if {"above", "below"} & options.keys() and {"from", "to"} & options.keys():
+            raise vol.Invalid("Choose numeric thresholds or from/to states")
+        if options.get("above", -math.inf) >= options.get("below", math.inf):
+            raise vol.Invalid("Above must be less than below")
+        return {"options": options}
 
     def __init__(self, hass, config):
         super().__init__(hass, config)

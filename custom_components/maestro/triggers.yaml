@@ -11,6 +11,10 @@ pool:
       selector: {text: {}}
     to:
       selector: {text: {}}
+    above:
+      selector: {number: {mode: box, step: any}}
+    below:
+      selector: {number: {mode: box, step: any}}
     for:
       selector: {duration: {}}
     on_return:

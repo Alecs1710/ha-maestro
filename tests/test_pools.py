@@ -31,6 +31,45 @@ class Files(unittest.TestCase):
         self.store = Store(self.root / "companion")
         self.store.ensure_folders()
 
+    def test_inline_tree(self):
+        save = self.store.save
+        self.assertFalse(save("pool", dict(name="Shared", target={"entity_id": ["light.a"]}))[0])
+        self.assertFalse(save("shape", dict(name="Options", slots=[dict(name="enabled", make="switch")]))[0])
+        leaf = dict(name="Audio", id="room_desk_audio", shape="options", target={"pool_id": ["shared"]})
+        desk = dict(name="Desk", id="room_desk", inline=[leaf])
+        self.assertFalse(save("pool", dict(name="Room", inline=[desk]))[0])
+        self.assertFalse(
+            save(
+                "pool",
+                dict(
+                    name="Amp",
+                    id="room_desk_audio_amp",
+                    owner=leaf["id"],
+                    target={"entity_id": ["switch.amp"]},
+                ),
+            )[0]
+        )
+        snap = Snapshot(self.store.filled_pools(), [])
+        self.assertEqual(snap.ids["room"], {"light.a", "switch.room_desk_audio_enabled", "switch.amp"})
+        self.assertEqual(
+            snap.summary("room_desk")["member_slots"],
+            {"room_desk_audio": {"enabled": "switch.room_desk_audio_enabled"}},
+        )
+        self.assertEqual(
+            snap.group("room", "switch", {("room_desk", "switch"): "switch.pool_room_desk"}),
+            ["switch.pool_room_desk"],
+        )
+        self.assertEqual(
+            snap.watches("room_desk", "enabled")["switch.room_desk_audio_enabled"][0][0], "room_desk_audio"
+        )
+        self.assertTrue(save("pool", dict(name="Loop", owner="room_desk", target={"pool_id": ["room"]}))[0])
+        for inline in (False, True):
+            self.assertFalse(self.store.convert(leaf["id"], "room_desk", inline))
+            self.assertEqual((self.store.pools / "room_desk_audio.yaml").exists(), not inline)
+            self.assertEqual(Snapshot(self.store.filled_pools(), []).ids, snap.ids)
+        self.assertFalse(save("pool", dict(name="Other", target={"pool_id": ["shared"]}))[0])
+        self.assertTrue(self.store.convert("shared", leaf["id"], True))
+
     def test_import(self):
         self.store.save("pool", POOL)
         self.store.save("shape", dict(name="Outlet", slots=[dict(name="mode", make="switch")]))
@@ -229,6 +268,52 @@ class Triggers(unittest.TestCase):
             return None if x is None else types.SimpleNamespace(state=x, context=None, attributes={})
 
         self.watch.change("switch.a", state(a), state(b))
+
+    def test_thresholds(self):
+        self.options.update(above=2, below=5)
+        self.watch.update({"switch.a": [("a", {})]})
+        for a, b in [
+            ("1", "2"),
+            ("2", "3"),
+            ("3", "4"),
+            ("4", "5"),
+            ("5", "bad"),
+            ("bad", "4"),
+            ("4", "unknown"),
+            ("unknown", "3"),
+        ]:
+            self.change(a, b)
+        self.assertEqual([x["to_state"].state for x in self.events], ["3", "4"])
+        self.options.update(on_return=True)
+        self.change("3", "unavailable")
+        self.change("unavailable", "3")
+        self.assertEqual(len(self.events), 3)
+
+    def test_numeric_wait(self):
+        self.options.update({"above": 0, "for": timedelta(seconds=3)})
+        self.watch.update(self.watch.members)
+        self.change("unknown", "1")
+        self.change("1", "2")
+        self.assertEqual(len(self.timers), 2)
+        self.watch.update({"switch.a": [("b", {})]})
+        self.assertEqual(len(self.timers), 1)
+        self.change("2", "0")
+        self.assertFalse(self.timers)
+        self.change("0", "3")
+        first = self.timers[0]
+        self.change("3", "unavailable")
+        self.assertFalse(self.timers)
+        self.change("unavailable", "4")
+        self.assertIsNot(first, self.timers[0])
+        self.timers.pop()()
+        self.assertEqual([e["member"] for e in self.events], ["b"])
+
+    def test_numeric_attribute(self):
+        self.options.update(attribute="temperature", below=0)
+        self.watch.update(self.watch.members)
+        state = lambda x: types.SimpleNamespace(state="on", context=None, attributes={"temperature": x})
+        self.watch.change("switch.a", state(1), state(-1))
+        self.assertEqual(len(self.events), 2)
 
     def test_shared(self):
         self.change("off", "on")

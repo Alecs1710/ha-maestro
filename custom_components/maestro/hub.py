@@ -47,6 +47,9 @@ class Hub:
                 device = devices.async_get_or_create(
                     config_entry_id=self.entry.entry_id, identifiers={(DOMAIN, key)}, name=name
                 )
+                parent = pool_devices[p["owner"]].id if p.get("owner") else None
+                if device.via_device_id != parent:
+                    devices.async_update_device(device.id, via_device_id=parent)
                 pool_devices[key] = device
             self.linked.devices = {k: v.id for k, v in pool_devices.items()}
             await self.linked.sync(renamed)

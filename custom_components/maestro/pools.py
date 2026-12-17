@@ -1,12 +1,16 @@
 """One immutable-by-convention snapshot shared by entities, previews and triggers."""
 
-from .model import effective_rows, pool_slot_target
+from .model import effective_rows, flatten, pool_slot_target
 from .pool_resolve import resolve_pool
 
 
 class Snapshot:
     def __init__(self, definitions, index):
-        self.pools = {p["id"]: p for p in definitions}
+        self.pools = {
+            p["id"]: p
+            for root in definitions
+            for p in (flatten(root) if "inline" in root else [root])
+        }
         self.ids = {
             k: resolve_pool(None, p, self.pools, index, frozenset({k})) for k, p in self.pools.items()
         }

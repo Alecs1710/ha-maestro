@@ -329,8 +329,6 @@ def validate_pool(defn, pools=None, shapes=None, pool_shapes=None):
         errors.append("Give the pool a name.")
     if not ID.match(d["id"]):
         errors.append("The id may only contain lowercase letters, digits and _.")
-    if not d["include"] and not d.get("shape"):
-        errors.append("Add what the pool contains.")
     if d.get("shape") and shapes is not None:
         shape = shapes.get(d["shape"])
         if shape is None:
@@ -429,3 +427,27 @@ def effective_rows(d):
     if t and t[0] == "domain":
         rows = [r if r.get("only") else {**r, "only": [t[1]]} for r in rows]
     return rows
+
+
+def flatten(pool, owner=None):
+    """Expand a YAML tree. Explicit rows retain filters when changing ownership."""
+    node = normalize_pool(pool)
+    children = node.pop("inline", [])
+    node.pop("owner", None)
+    if owner:
+        node["owner"] = owner
+    yield node
+    for child in children:
+        if not isinstance(child, dict):
+            raise ValueError("An inline pool must be a mapping")
+        if not child.get("id"):
+            child = dict(child, id=(node["id"] + "_" + slug(child.get("name")))[-60:])
+        subtree = flatten(child, node["id"])
+        first = next(subtree)
+        key = first["id"]
+        if key not in pool_slot_target(node).get("pool_id", []) and not any(
+            key in row["target"].get("pool_id", []) for row in node["include"]
+        ):
+            node["include"].append({"target": {"pool_id": [key]}})
+        yield first
+        yield from subtree
