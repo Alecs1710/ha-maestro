@@ -1,5 +1,5 @@
 // Rigo: dialogs that the browser's Back button closes.
-import { el } from "./dom.js?v=1.0.0";
+import { el } from "./dom.js?v=2.0.0";
 
 /** Dialogs drawn in the panel's shadow root (styled by RIGO_STYLE). Opening one adds a history entry, so Back,
  * Escape, the close button and a click outside all close it; edits underneath are kept.

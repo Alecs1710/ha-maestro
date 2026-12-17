@@ -1,5 +1,5 @@
 // Rigo: getting text out of a panel, to the clipboard or a file.
-import { el } from "./dom.js?v=1.0.0";
+import { el } from "./dom.js?v=2.0.0";
 
 /** Copy text. Browsers offer navigator.clipboard only over https, and Home Assistant is often opened over plain http:
  * then a selected text field and the old copy command do it. `root` is where that field is put for a moment (the

@@ -7,7 +7,7 @@ import {
   toast,
   RIGO_STYLE,
   defineOnce,
-} from "./rigo/js/index.js?v=1.0.0";
+} from "./rigo/js/index.js?v=2.0.0";
 
 const style =
   RIGO_STYLE +
@@ -65,6 +65,7 @@ export class MaestroPanel extends HTMLElement {
       key,
       defaultPrefix: "/maestro",
       route: () => this._route,
+      parent: (path) => this.above(path),
       dialogs: this.dialogs,
     });
     this._live = new Set();
@@ -85,6 +86,7 @@ export class MaestroPanel extends HTMLElement {
     if (!this._hass || this._started) return;
     this._started = true;
     this.dialogs.connect();
+    this.router.connect();
     loadHaElements()
       .then(() => this.list())
       .catch((e) => this.error(e));
@@ -109,6 +111,7 @@ export class MaestroPanel extends HTMLElement {
   }
   disconnectedCallback() {
     this.dialogs.disconnect();
+    this.router.disconnect();
     clearTimeout(this._timer);
     this._started = false;
   }
@@ -126,6 +129,14 @@ export class MaestroPanel extends HTMLElement {
   }
   go(path, replace = false) {
     this.router.navigate(path, { replace });
+  }
+  /** The page one level out: an inline pool's parent, or the list. */
+  above(path) {
+    const [, area, id] = path.split("/");
+    if (!id) return area === "blueprints" ? "/pools" : null;
+    if (area === "blueprints" || (area === "create" && id === "blueprint")) return "/blueprints";
+    const owner = area === "inline" ? id : area === "pools" && this._pools?.find((p) => p.id === id)?.owner;
+    return owner ? "/pools/" + owner + "/sub-pools" : "/pools";
   }
   pool(id) {
     return this._pools.find((p) => p.id === id);
@@ -193,7 +204,7 @@ export class MaestroPanel extends HTMLElement {
       if (child) this.drafts.delete("/pools/" + child);
       if (action === "save" && !originalId)
         this.drafts.delete((kind === "shape" ? "/blueprints/" : "/pools/") + item.id);
-      if (action === "delete") this.router.back(kind === "shape" ? "/blueprints" : "/pools");
+      if (action === "delete") this.router.back();
       else if (action === "save" && originalId !== item.id)
         this.go((kind === "shape" ? "/blueprints/" : "/pools/") + item.id, true);
       await this.list();
@@ -253,7 +264,7 @@ export class MaestroPanel extends HTMLElement {
     };
     draw();
     this._header.replaceChildren(
-      shapes ? button("Back", () => this.router.back("/pools")) : el("ha-menu-button", { ".hass": this._hass }),
+      shapes ? button("Back", () => this.router.back()) : el("ha-menu-button", { ".hass": this._hass }),
       el("h1", { text: shapes ? "Blueprints" : "Pools" }),
     );
     if (!shapes) this._header.append(button("Blueprints", () => this.go("/blueprints")));
@@ -281,13 +292,12 @@ export class MaestroPanel extends HTMLElement {
     const p = ed.item,
       pool = ed.kind === "pool";
     if (p.broken) {
-      this._header.replaceChildren(button("Back", () => this.router.back(pool ? "/pools" : "/blueprints")));
+      this._header.replaceChildren(button("Back", () => this.router.back()));
       view.replaceChildren(this._alert("error", p.broken));
       return;
     }
-    const parent = p.owner ? "/pools/" + p.owner + "/sub-pools" : pool ? "/pools" : "/blueprints";
     this._header.replaceChildren(
-      button("Back", () => this.router.back(parent)),
+      button("Back", () => this.router.back()),
       el("h1", { text: p.name || (pool ? "New pool" : "New blueprint") }),
       button("Save", () => this.commit("save"), "save"),
     );

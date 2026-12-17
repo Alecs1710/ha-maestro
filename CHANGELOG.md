@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- **Back goes one level out.** From a pool it goes to the list, from a sub-pool to its parent, and from the list to the page you were on before Maestro. It no longer walks through the sections and pools you had open. The browser's Back, the phone's and the button at the top all do the same.
+
 ## 1.1.0
 
 - Search pools and open a separate page for members, sub-pools, slots, settings or entities. Back and Forward work between pages.

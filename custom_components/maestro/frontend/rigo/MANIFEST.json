@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "files": {
-    "js/dialogs.js": "41bf293f8e9de0e6dc3cede75c0ff8b6663ea9512d5f1f238bc9f53d44e79208",
+    "js/dialogs.js": "8d0c8fdbb13c69aa320d3e4bee6433c716e08c65a1fc8ef92f20066d40d0c038",
     "js/dom.js": "9f28ee602a4c64677e0e8e450c685c44cb207e75e7348b6a54252743244987a1",
-    "js/files.js": "223164ad43b3bfe35ae3a02495601368b927236a7b7c4061d7a94148894a2e67",
+    "js/files.js": "b278cff6fb60357a9b0dc2d4e7339108286043e95da96aea1e5e43be7faf53a7",
     "js/guard.js": "31eab18a3618305323eac3dda11475806f0630bf49690172c747b7bc734bd45e",
-    "js/index.js": "c8abdbac38fea683abf931482fed1b11b769d806d0e232183687456479812a6c",
-    "js/router.js": "d92019467f76b80965ca4a5fef5a50b23fd3ee75ce9761dc303d4ed3cc3729ba",
+    "js/index.js": "dbe0b3dd26a6d2813789eb1262ae8671ee30620b1dd8092d8b704af4c606fe59",
+    "js/router.js": "3d31d204db7e849aacba550986e8ebf456d8ce2378ec3a0bcef068dfeb1f3307",
     "js/style.js": "9e7788e833efff7e679817fef64b2bbe76bd82264331611adc522bc8dfc324e8",
     "py/rigo.py": "cabbfb4e881475d440a0876ed8e829a0f39687428a64ddc991c6bd6bc53e24f3"
   }

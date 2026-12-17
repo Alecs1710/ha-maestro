@@ -80,6 +80,22 @@ test("route keeps an inline draft across section changes and Back", () => {
   assert.equal(p._editing.item.name, "Desk");
   assert.equal(p.section, "members");
 });
+test("each page knows the one a level out", () => {
+  const p = panel();
+  p._pools = [{ id: "room" }, { id: "room_desk", owner: "room" }];
+  const above = {
+    "/": null,
+    "/pools": null,
+    "/pools/room/slots": "/pools",
+    "/pools/room_desk": "/pools/room/sub-pools",
+    "/inline/room/members": "/pools/room/sub-pools",
+    "/create/pool": "/pools",
+    "/create/blueprint": "/blueprints",
+    "/blueprints/outlet": "/blueprints",
+    "/blueprints": "/pools",
+  };
+  for (const [path, want] of Object.entries(above)) assert.equal(p.above(path), want, path);
+});
 test("inline children stay off the main list and have their own route", () => {
   const p = panel();
   p._pools = [
